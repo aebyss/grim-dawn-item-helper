@@ -9,13 +9,19 @@ pub struct CharacterController {
     pub characters: Vec<Character>,
     pub build: BuildProfile,
     pub candidates: Vec<Item>,
+    save_paths: Vec<Option<std::path::PathBuf>>,
     database: GameDatabase,
 }
 
 impl Default for CharacterController {
     fn default() -> Self {
         let database = GameDatabase::load();
-        let mut characters: Vec<Character> = save_reader::discover_characters()
+        let saved_characters = save_reader::discover_characters();
+        let mut save_paths: Vec<Option<std::path::PathBuf>> = saved_characters
+            .iter()
+            .map(|saved| Some(saved.path.clone()))
+            .collect();
+        let mut characters: Vec<Character> = saved_characters
             .into_iter()
             .map(|saved| {
                 let mut equipped_items = saved.equipped_items;
@@ -33,6 +39,7 @@ impl Default for CharacterController {
                 name: "Burovarni".into(),
                 equipped_items: vec![],
             });
+            save_paths.push(None);
         }
         let selected = characters
             .iter()
@@ -43,6 +50,7 @@ impl Default for CharacterController {
             characters,
             build: BuildProfile::physical_warder(),
             candidates: vec![],
+            save_paths,
             database,
         }
     }
@@ -55,6 +63,34 @@ impl CharacterController {
 
     pub fn database_path(&self) -> &std::path::Path {
         self.database.data_root()
+    }
+
+    pub fn selected_save_path(&self, index: usize) -> Option<&std::path::Path> {
+        self.save_paths.get(index)?.as_deref()
+    }
+
+    pub fn reload_character(&mut self, index: usize) -> Result<usize, String> {
+        let path = self
+            .selected_save_path(index)
+            .ok_or("No player.gdc path is available for this character")?
+            .to_owned();
+        let saved = save_reader::read_character(&path)?;
+        let mut equipped_items = saved.equipped_items;
+        for item in &mut equipped_items {
+            self.database.resolve_item(item);
+        }
+        let refreshed = Character {
+            name: saved.name,
+            equipped_items,
+        };
+        let count = refreshed.equipped_items.len();
+        if let Some(character) = self.characters.get_mut(index) {
+            *character = refreshed.clone();
+        }
+        if self.character.name == refreshed.name {
+            self.character = refreshed;
+        }
+        Ok(count)
     }
 
     pub fn evaluation(&self, index: usize) -> ItemEvaluation {

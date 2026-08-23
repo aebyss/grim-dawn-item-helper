@@ -1,4 +1,9 @@
-use std::{collections::HashMap, sync::mpsc::Receiver, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    sync::mpsc::Receiver,
+    time::{Duration, Instant, SystemTime},
+};
 
 use crate::{
     controller::{
@@ -27,6 +32,17 @@ pub struct ItemAssistantApp {
     tab: AppTab,
     skill_text: String,
     character_profiles: HashMap<String, crate::model::build::BuildProfile>,
+    save_signature: Option<SaveSignature>,
+    pending_save: Option<(SaveSignature, Instant)>,
+    last_save_check: Instant,
+    equipment_message: String,
+    equipment_refreshed_at: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SaveSignature {
+    modified: Option<SystemTime>,
+    length: u64,
 }
 
 impl Default for ItemAssistantApp {
@@ -56,6 +72,9 @@ impl ItemAssistantApp {
         if let Some(profile) = character_profiles.get(&controller.character.name) {
             controller.build = profile.clone();
         }
+        let save_signature = controller
+            .selected_save_path(selected_character)
+            .and_then(save_signature);
         Self {
             skill_text: controller.build.important_skills.join("\n"),
             controller,
@@ -65,12 +84,18 @@ impl ItemAssistantApp {
             selected_character,
             tab: AppTab::Assistant,
             character_profiles,
+            save_signature,
+            pending_save: None,
+            last_save_check: Instant::now(),
+            equipment_message: "Equipment loaded from save".into(),
+            equipment_refreshed_at: Some(Instant::now()),
         }
     }
 }
 
 impl eframe::App for ItemAssistantApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_equipment_save();
         while let Ok(event) = self.pickup_events.try_recv() {
             match event {
                 PickupEvent::Status(status) => self.status = status,
@@ -140,6 +165,9 @@ impl eframe::App for ItemAssistantApp {
                             );
                         }
                     });
+                if ui.button("Reload equipment").clicked() {
+                    self.reload_equipment("Equipment reloaded manually");
+                }
             });
             if self
                 .controller
@@ -150,7 +178,9 @@ impl eframe::App for ItemAssistantApp {
                 self.remember_active_profile();
                 self.controller.select_character(self.selected_character);
                 self.restore_selected_profile();
+                self.reset_save_watch();
             }
+            ui.small(self.equipment_status_text());
             ui.label(format!("Build: {}", self.controller.build.name));
             if self.tab == AppTab::BuildProfile {
                 self.build_profile_ui(ui);
@@ -269,6 +299,84 @@ impl eframe::App for ItemAssistantApp {
 }
 
 impl ItemAssistantApp {
+    fn poll_equipment_save(&mut self) {
+        const CHECK_INTERVAL: Duration = Duration::from_millis(500);
+        const STABLE_FOR: Duration = Duration::from_millis(750);
+        if self.last_save_check.elapsed() < CHECK_INTERVAL {
+            return;
+        }
+        self.last_save_check = Instant::now();
+        let Some(path) = self.controller.selected_save_path(self.selected_character) else {
+            return;
+        };
+        let Some(current) = save_signature(path) else {
+            self.equipment_message = "Waiting for player.gdc".into();
+            return;
+        };
+        if self.save_signature.is_none() {
+            self.save_signature = Some(current);
+            return;
+        }
+        if self.save_signature == Some(current) {
+            self.pending_save = None;
+            return;
+        }
+        match self.pending_save {
+            Some((pending, since)) if pending == current && since.elapsed() >= STABLE_FOR => {
+                self.reload_equipment("Equipment updated automatically");
+            }
+            Some((pending, _)) if pending == current => {
+                self.equipment_message = "Save changed; waiting for write to finish…".into();
+            }
+            _ => {
+                self.pending_save = Some((current, Instant::now()));
+                self.equipment_message = "Save changed; waiting for write to finish…".into();
+            }
+        }
+    }
+
+    fn reload_equipment(&mut self, success_message: &str) {
+        match self.controller.reload_character(self.selected_character) {
+            Ok(count) => {
+                self.equipment_message = format!("{success_message} ({count} equipped items)");
+                self.equipment_refreshed_at = Some(Instant::now());
+                self.save_signature = self
+                    .controller
+                    .selected_save_path(self.selected_character)
+                    .and_then(save_signature);
+                self.pending_save = None;
+            }
+            Err(error) => {
+                self.equipment_message = format!("Equipment reload failed: {error}");
+            }
+        }
+    }
+
+    fn reset_save_watch(&mut self) {
+        self.save_signature = self
+            .controller
+            .selected_save_path(self.selected_character)
+            .and_then(save_signature);
+        self.pending_save = None;
+        self.last_save_check = Instant::now();
+        self.equipment_message = "Equipment loaded for selected character".into();
+        self.equipment_refreshed_at = Some(Instant::now());
+    }
+
+    fn equipment_status_text(&self) -> String {
+        let age = self
+            .equipment_refreshed_at
+            .map(|instant| instant.elapsed().as_secs());
+        match age {
+            Some(seconds) if seconds < 5 => format!("{} · just now", self.equipment_message),
+            Some(seconds) if seconds < 60 => {
+                format!("{} · {seconds}s ago", self.equipment_message)
+            }
+            Some(seconds) => format!("{} · {}m ago", self.equipment_message, seconds / 60),
+            None => self.equipment_message.clone(),
+        }
+    }
+
     fn remember_active_profile(&mut self) {
         self.character_profiles.insert(
             self.controller.character.name.clone(),
@@ -531,6 +639,14 @@ impl ItemAssistantApp {
         ui.label("• Preferred ordinary damage and Offensive Ability");
         ui.small("Changes apply immediately to every item already captured and to future pickups.");
     }
+}
+
+fn save_signature(path: &std::path::Path) -> Option<SaveSignature> {
+    let metadata = fs::metadata(path).ok()?;
+    Some(SaveSignature {
+        modified: metadata.modified().ok(),
+        length: metadata.len(),
+    })
 }
 
 fn comparison_row(

@@ -15,6 +15,8 @@ The assistant is local and read-only:
 - Live pickup observation through a native x64 Proton hook.
 - Item names and properties from locally extracted Grim Dawn records.
 - Read-only Steam Cloud character discovery and equipped-item loading.
+- Automatic read-only equipment refresh when the selected `player.gdc` changes.
+- Manual **Reload equipment** control when an immediate refresh is needed.
 - Per-character build profiles saved across assistant restarts.
 - Physical Warder, Physical Retaliation Warder, and Bleed4me Reaver presets.
 - Explainable build relevance, estimated upgrade, and roll-quality values.
@@ -113,6 +115,8 @@ The hook forwards the WINMM functions used by the game and observes successful i
 5. Pick up a gear item.
 6. Check **Item Assistant** for the verdict and explanation.
 7. Check **Comparison** for equipped-versus-picked-up differences.
+
+When Grim Dawn writes the selected character save after an equipment change, the assistant waits for the write to stabilize and reloads the equipment automatically. The status line reports the last successful refresh. If Grim Dawn has not saved yet, use **Reload equipment** after forcing or waiting for an in-game save.
 
 Profiles are remembered separately per character. Ignus defaults to Bleed4me Reaver and Burovarni to Physical Retaliation Warder unless another profile has already been saved for them.
 
@@ -255,7 +259,9 @@ hook/
 
 - Select the correct character.
 - Allow Grim Dawn to save after changing equipment.
-- Restart the assistant to reload `player.gdc`.
+- Use **Reload equipment** for an immediate read attempt.
+- The assistant also watches the selected `player.gdc` and reloads it after stable changes.
+- Grim Dawn must write the save before either method can observe newly equipped gear.
 - Cloud saves are discovered under `userdata/*/219990/remote/save/main`.
 
 ### Names look like database paths
