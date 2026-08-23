@@ -181,6 +181,12 @@ impl eframe::App for ItemAssistantApp {
                 self.reset_save_watch();
             }
             ui.small(self.equipment_status_text());
+            if let Some(path) = self
+                .controller
+                .selected_save_path(self.selected_character)
+            {
+                ui.small(format!("Watching: {}", path.display()));
+            }
             ui.label(format!("Build: {}", self.controller.build.name));
             if self.tab == AppTab::BuildProfile {
                 self.build_profile_ui(ui);
@@ -338,7 +344,25 @@ impl ItemAssistantApp {
     fn reload_equipment(&mut self, success_message: &str) {
         match self.controller.reload_character(self.selected_character) {
             Ok(count) => {
-                self.equipment_message = format!("{success_message} ({count} equipped items)");
+                let main_items = self
+                    .controller
+                    .character
+                    .equipped_items
+                    .iter()
+                    .filter(|item| {
+                        matches!(
+                            item.slot,
+                            ItemSlot::Weapon | ItemSlot::OffHand | ItemSlot::Shield
+                        )
+                    })
+                    .map(|item| item.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" + ");
+                self.equipment_message = if main_items.is_empty() {
+                    format!("{success_message} ({count} equipped items)")
+                } else {
+                    format!("{success_message} · {main_items}")
+                };
                 self.equipment_refreshed_at = Some(Instant::now());
                 self.save_signature = self
                     .controller

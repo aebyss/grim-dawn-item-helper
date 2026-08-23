@@ -138,3 +138,30 @@ impl CharacterController {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reload_replaces_selected_equipment_from_save() {
+        let mut controller = CharacterController::default();
+        let Some(index) = controller
+            .characters
+            .iter()
+            .position(|character| character.name == "Ignus")
+        else {
+            return;
+        };
+        controller.select_character(index);
+        controller.character.equipped_items.clear();
+        controller.characters[index].equipped_items.clear();
+        let count = controller.reload_character(index).unwrap();
+        assert!(count > 0);
+        assert!(!controller.character.equipped_items.is_empty());
+        assert_eq!(
+            controller.character.equipped_items[0].base_item,
+            controller.characters[index].equipped_items[0].base_item
+        );
+    }
+}
