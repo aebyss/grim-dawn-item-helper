@@ -23,6 +23,7 @@ constexpr char PLAYER_ADD[] = "?AddItem@PlayerInventoryCtrl@GAME@@QEAA_NI_N@Z";
 constexpr char PLAYER_ADD_AT[] = "?AddItem@PlayerInventoryCtrl@GAME@@QEAA_NVVec2@2@IH_N@Z";
 constexpr char PICKUP_ACTION_CTOR[] = "??0PickUpAction@GAME@@QEAA@II@Z";
 constexpr char PICKUP_COMMAND_CTOR[] = "??0CharPickUpConfigCmd@GAME@@QEAA@II@Z";
+constexpr char PLAYER_ATTACH_ITEM[] = "?AttachItemAction@Player@GAME@@UEAAXIW4EquipLocations@2@_N@Z";
 
 struct MsvcString {
     union { char small[16]; const char* pointer; } storage;
@@ -64,6 +65,7 @@ using GetPlayerSackFn = void*(__fastcall*)(void*, int);
 using PlayerAddFn = bool(__fastcall*)(void*, uint32_t, bool);
 using PlayerAddAtFn = bool(__fastcall*)(void*, Vec2, uint32_t, int, bool);
 using PickupCtorFn = void*(__fastcall*)(void*, uint32_t, uint32_t);
+using PlayerAttachItemFn = void(__fastcall*)(void*, uint32_t, int, bool);
 AddDropFn originalAddDrop = nullptr;
 AddAtFn originalAddAt = nullptr;
 GetReplicaFn getReplica = nullptr;
@@ -75,6 +77,7 @@ PlayerAddFn originalPlayerAdd = nullptr;
 PlayerAddAtFn originalPlayerAddAt = nullptr;
 PickupCtorFn originalPickupActionCtor = nullptr;
 PickupCtorFn originalPickupCommandCtor = nullptr;
+PlayerAttachItemFn originalPlayerAttachItem = nullptr;
 SOCKET socketHandle = INVALID_SOCKET;
 sockaddr_in receiver{};
 DWORD lastId = 0, lastSeed = 0, lastTick = 0;
@@ -84,9 +87,11 @@ struct CachedItem {
     uint32_t id, seed, stackSize, seedRerolls, affixRerolls;
     char base[512], prefix[512], suffix[512], modifier[512], materia[512];
 };
-constexpr size_t CACHE_SIZE = 512;
+// GetItemReplicaInfo is called repeatedly for the same objects while character
+// equipment initializes. Keying by ID prevents those duplicates from evicting
+// inventory replicas before a later AttachItemAction references them.
+constexpr size_t CACHE_SIZE = 16384;
 CachedItem itemCache[CACHE_SIZE]{};
-size_t cacheCursor = 0;
 SRWLOCK cacheLock = SRWLOCK_INIT;
 volatile DWORD pickupCaptureUntil = 0;
 volatile LONG pickupCaptureEmitted = 1;
@@ -115,7 +120,7 @@ void logLine(const char* message) {
 void cacheReplica(const ItemReplicaInfo& replica) {
     if (!replica.id || !replica.baseRecord.data() || !replica.baseRecord.data()[0]) return;
     AcquireSRWLockExclusive(&cacheLock);
-    CachedItem& cached = itemCache[cacheCursor++ % CACHE_SIZE];
+    CachedItem& cached = itemCache[replica.id % CACHE_SIZE];
     cached.id = replica.id; cached.seed = replica.seed; cached.stackSize = replica.stackSize;
     cached.seedRerolls = replica.seedRerolls; cached.affixRerolls = replica.affixRerolls;
     auto copy = [](char* out, size_t size, const char* value) {
@@ -164,10 +169,12 @@ bool emitCachedPickup(uint32_t firstId, uint32_t secondId) {
     CachedItem found{};
     bool matched = false;
     AcquireSRWLockShared(&cacheLock);
-    for (const auto& cached : itemCache) {
-        if (cached.id && (cached.id == firstId || cached.id == secondId)) {
-            found = cached; matched = true; break;
-        }
+    const CachedItem& first = itemCache[firstId % CACHE_SIZE];
+    const CachedItem& second = itemCache[secondId % CACHE_SIZE];
+    if (first.id == firstId) {
+        found = first; matched = true;
+    } else if (second.id == secondId) {
+        found = second; matched = true;
     }
     ReleaseSRWLockShared(&cacheLock);
     if (!matched) return false;
@@ -180,6 +187,37 @@ bool emitCachedPickup(uint32_t firstId, uint32_t secondId) {
     std::snprintf(diagnostic, sizeof(diagnostic), "Pickup cache match id=%u base=%s", found.id, found.base);
     logLine(diagnostic);
     return true;
+}
+
+bool emitCachedEquipment(uint32_t itemId, int equipLocation) {
+    CachedItem found{};
+    bool matched = false;
+    AcquireSRWLockShared(&cacheLock);
+    const CachedItem& cached = itemCache[itemId % CACHE_SIZE];
+    if (cached.id == itemId) { found = cached; matched = true; }
+    ReleaseSRWLockShared(&cacheLock);
+    if (!matched) return false;
+    char message[4096];
+    std::snprintf(message, sizeof(message), "GD_EQUIP\t%s\t%s\t%s\t%u\t%u\t%s\t%s\t%u\t%u\t%d",
+        found.base, found.prefix, found.suffix, found.seed, found.stackSize,
+        found.modifier, found.materia, found.seedRerolls, found.affixRerolls, equipLocation);
+    sendMessage(message);
+    char diagnostic[768];
+    std::snprintf(diagnostic, sizeof(diagnostic),
+        "Equipment cache match id=%u location=%d base=%s", found.id, equipLocation, found.base);
+    logLine(diagnostic);
+    return true;
+}
+
+void __fastcall hookedPlayerAttachItem(void* self, uint32_t itemId, int equipLocation, bool alternate) {
+    originalPlayerAttachItem(self, itemId, equipLocation, alternate);
+    if (!emitCachedEquipment(itemId, equipLocation)) {
+        char diagnostic[256];
+        std::snprintf(diagnostic, sizeof(diagnostic),
+            "Equipment event missing cached replica id=%u location=%d alternate=%u",
+            itemId, equipLocation, alternate ? 1u : 0u);
+        logLine(diagnostic);
+    }
 }
 
 bool isPlayerInventorySack(void* sack) {
@@ -298,6 +336,7 @@ DWORD WINAPI initializeHook(void*) {
     auto playerAddAt = reinterpret_cast<void*>(GetProcAddress(game, PLAYER_ADD_AT));
     auto pickupActionCtor = reinterpret_cast<void*>(GetProcAddress(game, PICKUP_ACTION_CTOR));
     auto pickupCommandCtor = reinterpret_cast<void*>(GetProcAddress(game, PICKUP_COMMAND_CTOR));
+    auto playerAttachItem = reinterpret_cast<void*>(GetProcAddress(game, PLAYER_ATTACH_ITEM));
     auto getReplicaTarget = reinterpret_cast<void*>(GetProcAddress(game, GET_REPLICA));
     auto setReplicaTarget = reinterpret_cast<void*>(GetProcAddress(game, SET_REPLICA));
     gameEngineGlobal = reinterpret_cast<void**>(GetProcAddress(game, GAME_ENGINE_GLOBAL));
@@ -327,6 +366,16 @@ DWORD WINAPI initializeHook(void*) {
         }
     } else {
         logLine("Optional simple PlayerInventoryCtrl export unavailable");
+    }
+    if (playerAttachItem) {
+        if (MH_CreateHook(playerAttachItem, reinterpret_cast<void*>(&hookedPlayerAttachItem), reinterpret_cast<void**>(&originalPlayerAttachItem)) != 0 ||
+            MH_EnableHook(playerAttachItem) != 0) {
+            logLine("Optional Player::AttachItemAction hook unavailable");
+        } else {
+            logLine("Live equipment observer active");
+        }
+    } else {
+        logLine("Optional Player::AttachItemAction export unavailable");
     }
     logLine("Pickup observer active");
     for (;;) { sendMessage("GD_STATUS\tPickup observer active"); Sleep(2000); }

@@ -14,6 +14,7 @@ pub const PICKUP_PORT: u16 = 39741;
 pub enum PickupEvent {
     Status(String),
     Item(Item),
+    Equipped(Item),
 }
 
 pub fn start_pickup_listener() -> Receiver<PickupEvent> {
@@ -39,6 +40,10 @@ pub fn start_pickup_listener() -> Receiver<PickupEvent> {
                     let message = String::from_utf8_lossy(&buffer[..length]);
                     if let Some(status) = message.strip_prefix("GD_STATUS\t") {
                         let _ = sender.send(PickupEvent::Status(status.into()));
+                    } else if message.starts_with("GD_EQUIP\t") {
+                        if let Some(item) = parse_item_message(&message, "GD_EQUIP") {
+                            let _ = sender.send(PickupEvent::Equipped(item));
+                        }
                     } else if let Some(item) = parse_pickup_message(&message) {
                         let _ = sender.send(PickupEvent::Item(item));
                     }
@@ -60,8 +65,12 @@ pub fn start_pickup_listener() -> Receiver<PickupEvent> {
 }
 
 pub fn parse_pickup_message(message: &str) -> Option<Item> {
+    parse_item_message(message, "GD_ITEM")
+}
+
+fn parse_item_message(message: &str, message_type: &str) -> Option<Item> {
     let fields: Vec<_> = message.trim().split('\t').collect();
-    if fields.len() < 10 || fields[0] != "GD_ITEM" {
+    if fields.len() < 10 || fields[0] != message_type {
         return None;
     }
     let base = fields[1].to_string();

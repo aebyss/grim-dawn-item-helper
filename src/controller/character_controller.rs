@@ -132,6 +132,35 @@ impl CharacterController {
         self.candidates.len() - 1
     }
 
+    pub fn apply_live_equipment(&mut self, mut item: Item) -> String {
+        self.database.resolve_item(&mut item);
+        let slot = item.slot;
+        let name = item.name.clone();
+        if slot == crate::model::item::ItemSlot::Unknown {
+            return format!("Equipment event received for unresolved item: {name}");
+        }
+        // Ring identity is not represented by ItemSlot yet. Replace the first ring;
+        // the next save synchronization will authoritatively restore both positions.
+        if let Some(existing) = self
+            .character
+            .equipped_items
+            .iter_mut()
+            .find(|equipped| equipped.slot == slot)
+        {
+            *existing = item;
+        } else {
+            self.character.equipped_items.push(item);
+        }
+        if let Some(selected) = self
+            .characters
+            .iter_mut()
+            .find(|character| character.name == self.character.name)
+        {
+            selected.equipped_items = self.character.equipped_items.clone();
+        }
+        format!("Equipment updated live · {name}")
+    }
+
     pub fn select_character(&mut self, index: usize) {
         if let Some(character) = self.characters.get(index) {
             self.character = character.clone();

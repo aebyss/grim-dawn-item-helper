@@ -109,6 +109,10 @@ impl eframe::App for ItemAssistantApp {
                     self.status = "New inventory item received from the live hook.".into();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 }
+                PickupEvent::Equipped(item) => {
+                    self.equipment_message = self.controller.apply_live_equipment(item);
+                    self.equipment_refreshed_at = Some(Instant::now());
+                }
             }
         }
         ctx.request_repaint_after(Duration::from_millis(250));
