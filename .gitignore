@@ -1,0 +1,31 @@
+# Rust build output
+/target/
+
+# Local development dependencies, extracted game data, and reference projects
+/work/
+
+# Locally compiled hook binary
+/hook/build/
+
+# Runtime and diagnostic files
+*.log
+*.tmp
+*.bak
+core
+core.*
+
+# Editor and desktop metadata
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key

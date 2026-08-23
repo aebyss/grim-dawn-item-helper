@@ -1,0 +1,96 @@
+use super::{game_database::GameDatabase, save_reader};
+use crate::{
+    analyzer::{item_analyzer::ItemAnalyzer, upgrade_analyzer::UpgradeAnalyzer},
+    model::{build::BuildProfile, character::Character, evaluation::ItemEvaluation, item::Item},
+};
+
+pub struct CharacterController {
+    pub character: Character,
+    pub characters: Vec<Character>,
+    pub build: BuildProfile,
+    pub candidates: Vec<Item>,
+    database: GameDatabase,
+}
+
+impl Default for CharacterController {
+    fn default() -> Self {
+        let database = GameDatabase::load();
+        let mut characters: Vec<Character> = save_reader::discover_characters()
+            .into_iter()
+            .map(|saved| {
+                let mut equipped_items = saved.equipped_items;
+                for item in &mut equipped_items {
+                    database.resolve_item(item);
+                }
+                Character {
+                    name: saved.name,
+                    equipped_items,
+                }
+            })
+            .collect();
+        if characters.is_empty() {
+            characters.push(Character {
+                name: "Burovarni".into(),
+                equipped_items: vec![],
+            });
+        }
+        let selected = characters
+            .iter()
+            .position(|character| character.name.eq_ignore_ascii_case("Burovarni"))
+            .unwrap_or(0);
+        Self {
+            character: characters[selected].clone(),
+            characters,
+            build: BuildProfile::physical_warder(),
+            candidates: vec![],
+            database,
+        }
+    }
+}
+
+impl CharacterController {
+    pub fn evaluation(&self, index: usize) -> ItemEvaluation {
+        let item = &self.candidates[index];
+        self.matching_equipment(index)
+            .into_iter()
+            .map(|equipped| {
+                ItemAnalyzer::evaluate(&self.character, &self.build, item, Some(equipped))
+            })
+            .max_by(|left, right| left.upgrade_chance.total_cmp(&right.upgrade_chance))
+            .unwrap_or_else(|| ItemAnalyzer::evaluate(&self.character, &self.build, item, None))
+    }
+
+    pub fn comparison_item(&self, index: usize) -> Option<&Item> {
+        let candidate = self.candidates.get(index)?;
+        self.matching_equipment(index)
+            .into_iter()
+            .max_by(|left, right| {
+                let left_score = UpgradeAnalyzer::analyze(&self.build, candidate, Some(left)).0;
+                let right_score = UpgradeAnalyzer::analyze(&self.build, candidate, Some(right)).0;
+                left_score.total_cmp(&right_score)
+            })
+    }
+
+    fn matching_equipment(&self, index: usize) -> Vec<&Item> {
+        let Some(candidate) = self.candidates.get(index) else {
+            return vec![];
+        };
+        self.character
+            .equipped_items
+            .iter()
+            .filter(|equipped| equipped.slot == candidate.slot)
+            .collect()
+    }
+
+    pub fn add_candidate(&mut self, mut item: Item) -> usize {
+        self.database.resolve_item(&mut item);
+        self.candidates.push(item);
+        self.candidates.len() - 1
+    }
+
+    pub fn select_character(&mut self, index: usize) {
+        if let Some(character) = self.characters.get(index) {
+            self.character = character.clone();
+        }
+    }
+}
