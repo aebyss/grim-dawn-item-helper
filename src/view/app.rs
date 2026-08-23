@@ -96,6 +96,18 @@ impl eframe::App for ItemAssistantApp {
                 ui.selectable_value(&mut self.tab, AppTab::BuildProfile, "Build Profile");
             });
             ui.separator();
+            if !self.controller.database_available() {
+                ui.colored_label(
+                    egui::Color32::LIGHT_RED,
+                    "Game database not prepared — item names and comparisons are unavailable.",
+                );
+                ui.label(format!(
+                    "Expected data at: {}",
+                    self.controller.database_path().display()
+                ));
+                ui.label("Run setup-data.sh from the downloaded release, then restart the assistant.");
+                ui.separator();
+            }
             ui.horizontal(|ui| {
                 let active = self.status == "Pickup observer active";
                 let color = if active {

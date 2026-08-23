@@ -6,6 +6,7 @@
 
 # Locally compiled hook binary
 /hook/build/
+/dist/
 
 # Runtime and diagnostic files
 *.log

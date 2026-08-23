@@ -49,6 +49,14 @@ impl Default for CharacterController {
 }
 
 impl CharacterController {
+    pub fn database_available(&self) -> bool {
+        self.database.is_available()
+    }
+
+    pub fn database_path(&self) -> &std::path::Path {
+        self.database.data_root()
+    }
+
     pub fn evaluation(&self, index: usize) -> ItemEvaluation {
         let item = &self.candidates[index];
         self.matching_equipment(index)

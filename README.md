@@ -44,6 +44,38 @@ Save parsing, hook communication, scoring, and the GUI are separate. The analyze
 
 ## Running
 
+### Downloaded release
+
+Extract the release archive, open a terminal in its directory, and run the one-time setup:
+
+```bash
+./setup-data.sh
+./install-hook.sh
+```
+
+`setup-data.sh` finds the Steam installation and uses Grim Dawn's own `ArchiveTool.exe` through Wine to prepare local records under:
+
+```text
+~/.local/share/grim-dawn-item-assistant/gd-data
+```
+
+The extraction can use roughly 1.1 GB. No game data is downloaded or included in the release. If automatic discovery fails, provide the installation explicitly:
+
+```bash
+GRIM_DAWN_DIR="/path/to/steamapps/common/Grim Dawn" ./setup-data.sh
+GRIM_DAWN_DIR="/path/to/steamapps/common/Grim Dawn" ./install-hook.sh
+```
+
+Start the assistant with:
+
+```bash
+./run.sh
+```
+
+Wine is required for the one-time data preparation. Grim Dawn itself may continue to run through Proton.
+
+### Development workspace
+
 Close any older assistant instance, then start the current release:
 
 ```bash
@@ -164,7 +196,28 @@ target/release/grim-dawn-item-assistant
 hook/build/winmm.dll
 ```
 
-The companion currently expects the extracted database at the project-local `work/gd-data` path used during the build. Keep the executable with this workspace unless database-path discovery is changed.
+The companion searches for data in this order:
+
+1. `GD_ITEM_ASSISTANT_DATA_DIR`
+2. `data/gd-data` or `gd-data` beside the executable
+3. `$XDG_DATA_HOME/grim-dawn-item-assistant/gd-data`
+4. `~/.local/share/grim-dawn-item-assistant/gd-data`
+5. The development workspace's `work/gd-data`
+
+Create a distributable archive with:
+
+```bash
+./scripts/package-release.sh 0.1.0
+```
+
+The archive and SHA-256 checksum are written to `dist/`.
+
+Pushing a version tag runs `.github/workflows/release.yml`, builds both binaries, runs the tests, and publishes the archive automatically:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
 
 ## Project structure
 

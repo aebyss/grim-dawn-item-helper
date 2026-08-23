@@ -10,13 +10,14 @@ use std::{
 };
 
 pub struct GameDatabase {
+    data_root: PathBuf,
     database_root: PathBuf,
     tags: HashMap<String, String>,
 }
 
 impl GameDatabase {
     pub fn load() -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("work/gd-data");
+        let root = discover_data_root();
         let mut tags = HashMap::new();
         visit_files(&root.join("text"), &mut |path| {
             if path
@@ -33,9 +34,18 @@ impl GameDatabase {
             }
         });
         Self {
+            data_root: root.clone(),
             database_root: root.join("database"),
             tags,
         }
+    }
+
+    pub fn is_available(&self) -> bool {
+        self.database_root.join("records").is_dir() && !self.tags.is_empty()
+    }
+
+    pub fn data_root(&self) -> &Path {
+        &self.data_root
     }
 
     pub fn resolve_item(&self, item: &mut Item) {
@@ -205,6 +215,37 @@ impl GameDatabase {
             damage_types,
         })
     }
+}
+
+fn discover_data_root() -> PathBuf {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("GD_ITEM_ASSISTANT_DATA_DIR") {
+        candidates.push(PathBuf::from(path));
+    }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        candidates.push(directory.join("data/gd-data"));
+        candidates.push(directory.join("gd-data"));
+    }
+    if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
+        candidates.push(PathBuf::from(path).join("grim-dawn-item-assistant/gd-data"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(PathBuf::from(home).join(".local/share/grim-dawn-item-assistant/gd-data"));
+    }
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("work/gd-data"));
+    candidates
+        .into_iter()
+        .find(|path| path.join("database/records").is_dir() && path.join("text").is_dir())
+        .unwrap_or_else(|| {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+                })
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("grim-dawn-item-assistant/gd-data")
+        })
 }
 
 fn number(data: &HashMap<String, String>, key: &str) -> f32 {
@@ -411,6 +452,9 @@ mod tests {
     #[test]
     fn resolves_installed_item_tag() {
         let database = GameDatabase::load();
+        if !database.is_available() {
+            return;
+        }
         assert_eq!(
             database
                 .record_name("records/items/gearshoulders/c010_shoulder.dbr")
@@ -428,6 +472,9 @@ mod tests {
     #[test]
     fn enriches_live_item_stats_and_slot() {
         let database = GameDatabase::load();
+        if !database.is_available() {
+            return;
+        }
         let mut item = Item {
             name: String::new(),
             base_item: "records/items/gearweapons/axe1h/b008f_axe.dbr".into(),
@@ -450,6 +497,9 @@ mod tests {
     #[test]
     fn reads_retaliation_and_block_fields() {
         let database = GameDatabase::load();
+        if !database.is_available() {
+            return;
+        }
         let mut item = Item {
             name: String::new(),
             base_item: "records/items/gearweapons/blunt1h/d104_blunt.dbr".into(),
@@ -471,6 +521,9 @@ mod tests {
     #[test]
     fn seed_roll_matches_in_game_tooltip() {
         let database = GameDatabase::load();
+        if !database.is_available() {
+            return;
+        }
         let mut item = Item {
             name: String::new(),
             base_item: "records/items/gearweapons/guns1h/b201a_gun1h.dbr".into(),
