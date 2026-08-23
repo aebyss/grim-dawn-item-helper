@@ -22,6 +22,8 @@ install -m 0755 "$root/scripts/install-hook.sh" "$package/"
 install -m 0755 "$root/scripts/run.sh" "$package/"
 install -m 0644 "$root/README.md" "$package/"
 install -m 0644 "$root/THIRD_PARTY_NOTICES.md" "$package/"
+mkdir -p "$package/docs"
+cp -a "$root/docs/screenshots" "$package/docs/"
 
 tar -C "$root/dist" -czf "$root/dist/$name.tar.gz" "$name"
 (cd "$root/dist" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")

@@ -2,6 +2,95 @@
 
 A Linux-native companion for **Grim Dawn running through Steam/Proton**. It observes items added to the inventory, resolves their local game records, and explains whether they fit the selected character and build.
 
+## Quick start (Linux + Steam/Proton)
+
+### 1. Requirements
+
+Install or have available:
+
+- Grim Dawn through Steam, configured to run with Proton.
+- Wine (`wine` and `winepath`) for the one-time extraction of Grim Dawn's local database.
+- About 1.1 GB of free space for the extracted database records.
+
+You do **not** need Rust, GD Stash, OCR software, or a Windows installation when using a downloaded release.
+
+### 2. Download and extract the release
+
+Download the latest `grim-dawn-item-helper-*-linux-x86_64.tar.gz` from the [Releases page](https://github.com/aebyss/grim-dawn-item-helper/releases), then extract it:
+
+```bash
+tar -xzf grim-dawn-item-helper-*-linux-x86_64.tar.gz
+cd grim-dawn-item-helper-*-linux-x86_64
+```
+
+All commands below must be run from this extracted directory.
+
+### 3. Prepare the local game database
+
+Run this first:
+
+```bash
+./setup-data.sh
+```
+
+This uses Grim Dawn's own `ArchiveTool.exe` through Wine and stores the extracted records in:
+
+```text
+~/.local/share/grim-dawn-item-assistant/gd-data
+```
+
+It does not download or modify game data. If the script cannot find Grim Dawn, provide the location explicitly:
+
+```bash
+GRIM_DAWN_DIR="/path/to/steamapps/common/Grim Dawn" ./setup-data.sh
+```
+
+### 4. Install the read-only pickup hook
+
+Close Grim Dawn before running:
+
+```bash
+./install-hook.sh
+```
+
+The script copies the included `winmm.dll` to:
+
+```text
+<Grim Dawn installation>/x64/winmm.dll
+```
+
+If automatic discovery fails:
+
+```bash
+GRIM_DAWN_DIR="/path/to/steamapps/common/Grim Dawn" ./install-hook.sh
+```
+
+You normally do not need to copy anything manually. If you choose to install manually, copy the release's `winmm.dll` into Grim Dawn's `x64` directory—not the top-level game directory.
+
+### 5. Set the Steam launch options
+
+In Steam, open **Grim Dawn → Properties → General → Launch Options** and enter:
+
+```bash
+DXVK_CONFIG="dxgi.maxFrameRate = 120; d3d9.maxFrameRate = 120" WINEDLLOVERRIDES="winmm=n,b" %command%
+```
+
+Use exactly one `%command%` token.
+
+### 6. Start the assistant, then the game
+
+```bash
+./run.sh
+```
+
+Leave the assistant running, start **Grim Dawn x64**, and enter a character. A working connection displays:
+
+```text
+Connected  Pickup observer active
+```
+
+Select the character and build profile, then pick up an item. The assistant will evaluate it and compare it with equipped gear. Equipping supported items also updates the live comparison without writing to the save.
+
 The assistant is local and read-only:
 
 - It never writes to `player.gdc`.
@@ -16,6 +105,7 @@ The assistant is local and read-only:
 - Item names and properties from locally extracted Grim Dawn records.
 - Read-only Steam Cloud character discovery and equipped-item loading.
 - Automatic read-only equipment refresh when the selected `player.gdc` changes.
+- Live equipped-item updates from the native observer.
 - Manual **Reload equipment** control when an immediate refresh is needed.
 - Per-character build profiles saved across assistant restarts.
 - Physical Warder, Physical Retaliation Warder, and Bleed4me Reaver presets.
@@ -24,6 +114,24 @@ The assistant is local and read-only:
 - Automatic comparison against equipped gear in the same slot.
 - Seed-aware rolls using Grim Dawn's deterministic MINSTD sequence.
 - An always-on-top egui window.
+
+## Screenshots
+
+### Item Assistant
+
+![Item Assistant connected and waiting for a pickup](docs/screenshots/item-assistant.png)
+
+### Equipped-item comparison
+
+![Equipped item and picked-up item stat comparison](docs/screenshots/comparison.png)
+
+### Comparison beside the Grim Dawn tooltips
+
+![Assistant comparison shown beside equipped and inventory tooltips](docs/screenshots/tooltip-comparison.png)
+
+### Per-character build profile
+
+![Build profile editor with damage, mechanic, and skill priorities](docs/screenshots/build-profile.png)
 
 ## How it works
 
@@ -44,11 +152,11 @@ Linux Item Assistant
 
 Save parsing, hook communication, scoring, and the GUI are separate. The analyzer receives already parsed model objects and has no egui dependency.
 
-## Running
+## Detailed running notes
 
 ### Downloaded release
 
-Extract the release archive, open a terminal in its directory, and run the one-time setup:
+The complete installation order is covered in [Quick start](#quick-start-linux--steamproton). In short, extract the release and run:
 
 ```bash
 ./setup-data.sh
@@ -74,7 +182,7 @@ Start the assistant with:
 ./run.sh
 ```
 
-Wine is required for the one-time data preparation. Grim Dawn itself may continue to run through Proton.
+Wine is required only for the one-time data preparation. Grim Dawn itself continues to run through Proton.
 
 ### Development workspace
 
@@ -116,7 +224,7 @@ The hook forwards the WINMM functions used by the game and observes successful i
 6. Check **Item Assistant** for the verdict and explanation.
 7. Check **Comparison** for equipped-versus-picked-up differences.
 
-When Grim Dawn writes the selected character save after an equipment change, the assistant waits for the write to stabilize and reloads the equipment automatically. The status line reports the last successful refresh. If Grim Dawn has not saved yet, use **Reload equipment** after forcing or waiting for an in-game save.
+The native observer updates equipped items live. The save watcher remains a read-only fallback: when Grim Dawn writes the selected character save, the assistant waits for the write to stabilize and reloads it automatically. **Reload equipment** rereads the latest save on demand, but cannot force Grim Dawn to save.
 
 Profiles are remembered separately per character. Ignus defaults to Bleed4me Reaver and Burovarni to Physical Retaliation Warder unless another profile has already been saved for them.
 
@@ -258,10 +366,11 @@ hook/
 ### Equipped gear is missing or outdated
 
 - Select the correct character.
-- Allow Grim Dawn to save after changing equipment.
-- Use **Reload equipment** for an immediate read attempt.
+- Confirm the UI reports `Pickup observer active` so live equipment events can arrive.
+- Restart Grim Dawn after replacing `winmm.dll`; DLL changes cannot affect an already-running game.
+- Use **Reload equipment** to reread the most recent saved state.
 - The assistant also watches the selected `player.gdc` and reloads it after stable changes.
-- Grim Dawn must write the save before either method can observe newly equipped gear.
+- Reloading cannot see changes that Grim Dawn has not written to the save yet; the native observer handles those live changes.
 - Cloud saves are discovered under `userdata/*/219990/remote/save/main`.
 
 ### Names look like database paths
